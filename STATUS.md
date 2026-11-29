@@ -974,3 +974,23 @@ node scripts/check-undefined.cjs lib/client.js   → ✅ 干净：扫描 25 个�
 - 隐藏或删除使用中的动效会自动切换到仍可用的动效。全部隐藏后停止绘制动效，滑轨仍可调节。导入包保留复制 JSON 和删除，删除前在当前行确认。
 - 离线演示同步了分类和管理界面。Chromium 中已验证键盘操作、重新加载、分类过滤、无动效状态、WebGL 退出、JSON 导入和删除。
 - 内置动效也支持行内确认删除。删除状态保存在本机，从管理和选用列表同时移除。客户端与离线演示均已验证取消、重载后仍移除及当前动效回退。
+
+## 2026-11-29 · 鲸鱼娘休息轻哼「发闷像溺水」修复
+
+- 现象：休息轻哼听不清、像隔着一层水。
+- 诊断（实测，非猜测）：把 `WHALE_REST_HUM` 采样解成 wav 分析，能量 99.8% 在 1 kHz 以下，
+  频谱重心 371 Hz，谐波集中在 328/363/410/457/492/738/832 Hz。按「2~5 kHz 气声 / 300~900 Hz 基频」
+  能量比衡量：本采样 **-42.1 dB**，而互动「嗯~」`WHALE_VOICE_CUTE` 是 -6.6 dB、企鹅 `PENGUIN_GUGU_S1` 是 -5.8 dB。
+  即素材本身缺了 2~5 kHz 的气声/齿音，那正是「清晰度」的物理来源。
+- 排除项：`lib/client.js` 里 3600 Hz 低通对这个素材只衰减约 1.4 dB，不是主因；试过纯饱和激励，
+  频谱重心仅从 371 Hz 挪到 405 Hz，因为窄带信号饱和只产生谐波、补不出气声。
+- 修法（只改播放端，不替换素材）：在 `playWhaleRestHum` 增加一级 peak 滤波（2400 Hz、+7 dB、Q 0.9），
+  低通从 3600 Hz 放宽到 7000 Hz，并混入一层跟随哼唱自身包络的 1.8~5.2 kHz 窄带噪声作气声
+  （`buildWhaleHumAirBuffer`，`WHALE_HUM_AIR_RATIO = 0.22`，噪声按 RMS 归一化）。
+  气声源接在同一个 gain 节点上，`stopActivePetHum` 一并淡出并 `stop()`。
+- 效果（验证）：气声/基频 -42.1 dB → **-11.4 dB**；相对原始在 2 kHz +25.7 dB、3 kHz +28.6 dB、4 kHz +36.8 dB。
+- 性能：气声 buffer 在首次哼唱时合成一次并缓存在 `cachedWhaleHumAirBuffer`（5.4 s × 48 kHz），此后每轮复用，
+  不在播放路径上重算。
+- 素材文件：`.artifacts/hum/`（原始 wav、处理后预览、A/B 对照 `ab_after_fix.opus`），诊断产物，未提交。
+- 校验：`node --check lib/client.js` → exit=0；`node scripts/check-undefined.cjs lib/client.js` → ✅ 干净（51 个常量）。
+- 待办：待用户实际听 A/B 后确认 `WHALE_HUM_AIR_RATIO` 是否合适（偏沙就调到 0.15，偏闷就调到 0.30）；`git commit`。
